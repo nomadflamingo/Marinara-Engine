@@ -606,6 +606,7 @@ export function ConnectionEditor({
   const [localClaudeFastMode, setLocalClaudeFastMode] = useState(false);
   const [localTreatAsLocalEndpoint, setLocalTreatAsLocalEndpoint] = useState(false);
   const [localDefaultParametersEnabled, setLocalDefaultParametersEnabled] = useState(false);
+  const [localSystemPrompt, setLocalSystemPrompt] = useState("");
   const [localDefaultParameters, setLocalDefaultParameters] =
     useState<EditableGenerationParameters>(CONNECTION_PARAMETER_DEFAULTS);
   const [localImageCaptioningEnabled, setLocalImageCaptioningEnabled] = useState(false);
@@ -806,6 +807,7 @@ export function ConnectionEditor({
     setLocalDefaultParameters(
       getEditableGenerationParameters(CONNECTION_PARAMETER_DEFAULTS, c.defaultParameters, c.provider as string),
     );
+    setLocalSystemPrompt(readConnectionSystemPrompt(c.defaultParameters));
     setLocalImageCaptioningEnabled(imageCaptioningDefaults.imageCaptioningEnabled === true);
     setLocalImageCaptioningConnectionId(imageCaptioningDefaults.imageCaptioningConnectionId ?? "");
     const nextImageDefaults = defaultsService
@@ -1283,6 +1285,7 @@ export function ConnectionEditor({
             localDefaultParameters,
             localImageCaptioningEnabled,
             localImageCaptioningConnectionId,
+            localSystemPrompt,
           ),
         });
       } else if (isImageProvider) {
@@ -1396,6 +1399,7 @@ export function ConnectionEditor({
     localTreatAsLocalEndpoint,
     localDefaultParametersEnabled,
     localDefaultParameters,
+    localSystemPrompt,
     localImageCaptioningEnabled,
     localImageCaptioningConnectionId,
     localDecisionSource,
@@ -1484,6 +1488,7 @@ export function ConnectionEditor({
                 localDefaultParameters,
                 localImageCaptioningEnabled,
                 localImageCaptioningConnectionId,
+                localSystemPrompt,
               );
     const imageService = isImageProvider ? localImageGenerationSource || localImageService || null : null;
     const videoProvider = isVideoProvider ? selectedVideoProvider || null : null;
@@ -1608,6 +1613,7 @@ export function ConnectionEditor({
     localPromptPresetId,
     localDefaultParametersEnabled,
     localDefaultParameters,
+    localSystemPrompt,
     localImageCaptioningEnabled,
     localImageCaptioningConnectionId,
     localEnableCaching,
@@ -4120,6 +4126,25 @@ export function ConnectionEditor({
             </FieldGroup>
           )}
 
+          {/* ── System Prompt (fork: nomadflamingo/Marinara-Engine#2) ── */}
+          {!isMediaGenerationProvider && (
+            <FieldGroup
+              label={localizeUi("ui.connections.connectioneditor.systemPrompt")}
+              help={localizeUi("ui.connections.connectioneditor.systemPromptHelp")}
+            >
+              <textarea
+                value={localSystemPrompt}
+                maxLength={CONNECTION_SYSTEM_PROMPT_MAX_LENGTH}
+                onChange={(event) => {
+                  setLocalSystemPrompt(event.target.value);
+                  markDirty();
+                }}
+                aria-label={localizeUi("ui.connections.connectioneditor.systemPrompt")}
+                className="mari-chrome-field min-h-[96px] w-full resize-y px-3 py-2 text-xs"
+              />
+            </FieldGroup>
+          )}
+
           {/* ── Default Chat Parameters ── */}
           {!isMediaGenerationProvider && (
             <FieldGroup label={localizeUi("ui.connections.connectioneditor.defaultChatParameters")}>
@@ -5791,9 +5816,25 @@ function languageDefaultsToSave(
   params: Parameters<typeof buildLanguageDefaultParameters>[0],
   captioning: boolean,
   captioningConnectionId: string,
+  systemPrompt: string,
 ) {
-  if (enabled) return buildLanguageDefaultParameters(params, captioning, captioningConnectionId);
-  return captioning || captioningConnectionId
-    ? { imageCaptioningEnabled: captioning, imageCaptioningConnectionId: captioningConnectionId || null }
-    : null;
+  const saved = enabled
+    ? buildLanguageDefaultParameters(params, captioning, captioningConnectionId)
+    : captioning || captioningConnectionId
+      ? { imageCaptioningEnabled: captioning, imageCaptioningConnectionId: captioningConnectionId || null }
+      : null;
+  // The System prompt is saved apart from the defaults switch. The key is always sent with a saved object, because the
+  // server keeps the saved text when a save leaves the key out.
+  const prompt = systemPrompt.trim();
+  if (!saved) return prompt ? { [CONNECTION_SYSTEM_PROMPT_KEY]: prompt } : null;
+  return { ...saved, [CONNECTION_SYSTEM_PROMPT_KEY]: prompt };
+}
+
+/** Matches `connectionSystemPrompt` in the shared generation parameters schema. */
+const CONNECTION_SYSTEM_PROMPT_KEY = "connectionSystemPrompt";
+const CONNECTION_SYSTEM_PROMPT_MAX_LENGTH = 20_000;
+
+function readConnectionSystemPrompt(defaultParameters: unknown): string {
+  const value = parseDefaultParametersRoot(defaultParameters)[CONNECTION_SYSTEM_PROMPT_KEY];
+  return typeof value === "string" ? value : "";
 }

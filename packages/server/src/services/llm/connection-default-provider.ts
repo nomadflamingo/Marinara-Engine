@@ -3,6 +3,7 @@ import { generationParametersSchema } from "@marinara-engine/shared";
 import { decryptCustomHeaders } from "../../utils/stored-secrets.js";
 import type { ChatCompletionResult, ChatMessage, ChatOptions, LLMUsage } from "./base-provider.js";
 import { BaseLLMProvider } from "./base-provider.js";
+import { prependConnectionSystemPrompt, readConnectionSystemPrompt } from "./connection-system-prompt.js";
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -55,6 +56,7 @@ class ConnectionDefaultProvider extends BaseLLMProvider {
   constructor(
     private readonly provider: BaseLLMProvider,
     private readonly defaultCustomParameters: Record<string, unknown>,
+    private readonly systemPrompt = "",
   ) {
     // This facade delegates all I/O; keep connection credentials confined to the wrapped provider.
     super("", "", provider.maxContextValue ?? undefined, null, provider.maxTokensOverrideValue);
@@ -68,11 +70,17 @@ class ConnectionDefaultProvider extends BaseLLMProvider {
   }
 
   async *chat(messages: ChatMessage[], options: ChatOptions): AsyncGenerator<string, LLMUsage | void, unknown> {
-    return yield* this.provider.chat(messages, this.withDefaults(options));
+    return yield* this.provider.chat(
+      prependConnectionSystemPrompt(messages, this.systemPrompt),
+      this.withDefaults(options),
+    );
   }
 
   override chatComplete(messages: ChatMessage[], options: ChatOptions): Promise<ChatCompletionResult> {
-    return this.provider.chatComplete(messages, this.withDefaults(options));
+    return this.provider.chatComplete(
+      prependConnectionSystemPrompt(messages, this.systemPrompt),
+      this.withDefaults(options),
+    );
   }
 
   override embed(texts: string[], model: string, signal?: AbortSignal): Promise<number[][]> {
@@ -80,7 +88,7 @@ class ConnectionDefaultProvider extends BaseLLMProvider {
   }
 }
 
-/** Bind connection-scoped Custom Parameters to every text generation made through this provider. */
+/** Bind connection-scoped Custom Parameters and System prompt to every text generation made through this provider. */
 export function withConnectionDefaultParameters(
   provider: BaseLLMProvider,
   defaultParameters: unknown,
@@ -101,7 +109,8 @@ export function withConnectionDefaultParameters(
   );
   provider.setCustomRequestHeaders(headers.success ? (headers.data ?? {}) : {});
   const customParameters = parseConnectionCustomParameters(defaultParameters);
-  return Object.keys(customParameters).length > 0
-    ? new ConnectionDefaultProvider(provider, customParameters)
+  const systemPrompt = readConnectionSystemPrompt(parsed);
+  return Object.keys(customParameters).length > 0 || systemPrompt
+    ? new ConnectionDefaultProvider(provider, customParameters, systemPrompt)
     : provider;
 }
