@@ -105,6 +105,7 @@ import {
 } from "../services/memory-recall-embedding.js";
 import { withLongTermMemoryEmbeddingChange } from "../services/generation/long-term-memory-runtime.js";
 import { createLLMProvider } from "../services/llm/provider-registry.js";
+import { keepSavedConnectionSystemPrompt } from "../services/llm/connection-system-prompt.js";
 import { parameterRefusalService, refusedGenerationParameters } from "../services/llm/parameter-refusals.js";
 import { resolveBaseUrl } from "../services/generation/connection-base-url.js";
 import { resolveStoredChatOptions, resolveStoredMaxTokens } from "../services/generation/generation-parameters.js";
@@ -878,6 +879,7 @@ export async function connectionsRoutes(app: FastifyInstance) {
         params[VIDEO_DEFAULTS_STORAGE_KEY] = rawRecord[VIDEO_DEFAULTS_STORAGE_KEY];
       }
     }
+    params = keepSavedConnectionSystemPrompt(params, raw, conn.defaultParameters);
     // Custom headers sent back masked keep their saved values; the storage encrypts them on write.
     if (params) params = resolveConnectionHeaderPlaceholders(params, conn.defaultParameters);
     return withLongTermMemoryEmbeddingChange(app.db, reply, async () => {

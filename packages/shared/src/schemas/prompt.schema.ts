@@ -174,6 +174,8 @@ export const generationParametersSchema = z.object({
   stopSequences: z.array(z.string()).default([]),
   strictRoleFormatting: z.boolean().default(true),
   singleUserMessage: z.boolean().default(false),
+  /** Connection defaults only: text every request through the connection starts its system prompt with. */
+  connectionSystemPrompt: z.string().max(20_000).optional(),
 });
 
 export const promptVariableOptionSchema = z.object({

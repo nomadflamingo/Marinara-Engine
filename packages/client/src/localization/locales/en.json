@@ -13756,6 +13756,8 @@
   "ui.connections.connectioneditor.subscriptionUsage": "{{provider}} subscription usage",
   "ui.connections.connectioneditor.supergrokXPremium": "SuperGrok / X Premium+",
   "ui.connections.connectioneditor.swarmuiDoesNotSupportReferenceImageName": "SwarmUI workflows cannot use %reference_image_name%. Use %reference_image% so Marinara can send the image through SwarmUI's distributed queue.",
+  "ui.connections.connectioneditor.systemPrompt": "System prompt",
+  "ui.connections.connectioneditor.systemPromptHelp": "Added to the top of the system prompt of every request sent through this connection, including chat replies, agents, Professor Mari and summaries. Use it for instructions only this model needs.",
   "ui.connections.connectioneditor.temporaryLinkLifetime": "Temporary link lifetime",
   "ui.connections.connectioneditor.testConnection": "Test provider",
   "ui.connections.connectioneditor.testImage": "Test image",
