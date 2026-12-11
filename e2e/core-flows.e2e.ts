@@ -16,6 +16,7 @@ import type { HomeCustomWidgetCatalog } from "@marinara-engine/shared";
 import { downloadExport } from "./export-save.js";
 import { openEditorSection } from "./editor-sections.js";
 import { chooseBackgroundCardAction } from "./background-card-actions.js";
+import { chooseMoreAction, openLibraryImport } from "./library-toolbar.js";
 import { forceColorValueEnablesColor } from "./playwright-color-environment.js";
 import { mockUILanguagePacks, selectUILanguage, uiLanguageRow } from "./ui-language-fixtures.js";
 import { chooseConnection } from "./connection-picker.js";
@@ -30,6 +31,7 @@ import {
   openChatSettingsTool,
 } from "./chat-settings-tools.js";
 import { UI_PERSISTENCE } from "../packages/client/src/lib/ui-persistence.js";
+import { DEFAULT_MESSAGE_ACTION_PINS } from "../packages/client/src/lib/message-action-pins.js";
 
 const TRANSPARENT_GIF_BASE64 = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const TRANSPARENT_PNG_BASE64 =
@@ -2242,7 +2244,7 @@ test("mobile Roleplay context and edit controls keep their chrome and space", as
       element.dispatchEvent(new Event("scroll"));
     });
     await expect(composer).toBeVisible();
-    await expect(inputContainer.getByTitle("Attach files", { exact: true })).toBeVisible();
+    await expect(inputContainer.getByTitle("Attach and more", { exact: true })).toBeVisible();
     await expect(inputContainer.getByTitle("Quick Switcher", { exact: true })).toBeVisible();
     await expect(inputContainer.locator("button.mari-chat-send-btn")).toBeVisible();
 
@@ -2906,7 +2908,7 @@ test("bulk chat deletion uses the shared primary accent control", async ({ page 
     );
     await namedDeleteDialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
-    await sidebar.getByRole("button", { name: "Select chats" }).click();
+    await chooseMoreAction(sidebar, "Select chats");
     for (const chat of chats) {
       await sidebar.locator(`[data-chat-id="${chat.id}"]`).click();
     }
@@ -2921,17 +2923,21 @@ test("bulk chat deletion uses the shared primary accent control", async ({ page 
     await expect(exportAction).toBeEnabled();
     await expect(deleteAction).toBeEnabled();
 
-    const styles = await actionBar.locator("button").evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const style = getComputedStyle(button);
-        return {
-          backgroundColor: style.backgroundColor,
-          borderColor: style.borderColor,
-          color: style.color,
-          className: button.className,
-        };
-      }),
-    );
+    // Select all and Done (#10442) sit in the bar's header; the row under them holds Move | Export | Delete.
+    const styles = await deleteAction
+      .locator("xpath=..")
+      .locator("button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const style = getComputedStyle(button);
+          return {
+            backgroundColor: style.backgroundColor,
+            borderColor: style.borderColor,
+            color: style.color,
+            className: button.className,
+          };
+        }),
+      );
     expect(styles).toHaveLength(3);
     await expect(deleteAction).toHaveClass(/mari-chrome-control--primary/u);
     await expect(deleteAction).toHaveCSS("color", activeAccentColor);
@@ -3449,9 +3455,8 @@ test("NovelAI generation defaults survive connection import", async ({ page, req
     await page.goto("/");
     await clickTopbarPanel(page, "connections");
     const rightPanel = page.locator('[data-component="RightPanelDesktop"]');
-    // Import is a button in the panel's toolbar (#10353).
-    await rightPanel.getByRole("button", { name: "Import account", exact: true }).click();
-    const importDialog = page.getByRole("dialog", { name: "Import accounts" });
+    // Import is behind the toolbar's Import / Export button (#10442).
+    const importDialog = await openLibraryImport(rightPanel, "Import / Export Connections", "Import accounts");
     await importDialog.locator('input[type="file"]').setInputFiles({
       name: "novelai-defaults.connection.json",
       mimeType: "application/json",
@@ -6754,6 +6759,8 @@ for (const mode of ["conversation", "roleplay"] as const) {
       });
       expect(messageResponse.ok()).toBeTruthy();
       const message = (await messageResponse.json()) as { id: string };
+      // The bar as it ships: the default pins, then More (#10503). The fixture pins every action, too many for 320px.
+      await seedUIState(page, { messageActionPins: DEFAULT_MESSAGE_ACTION_PINS }, "merge");
       await page.addInitScript((chatId) => localStorage.setItem("marinara-active-chat-id", chatId), chat.id);
       await page.route("**/api/generate", (route) =>
         route.fulfill({ status: 503, json: { error: "Synthetic generation boundary reached." } }),
@@ -6777,10 +6784,11 @@ for (const mode of ["conversation", "roleplay"] as const) {
       const userActions = userRow.locator(".mari-message-actions");
       await expect.poll(() => userActions.evaluate((bar) => getComputedStyle(bar).opacity)).toBe("1");
       const copy = await userActions.locator('button[title="Copy"]').boundingBox();
-      const translate = await userActions.locator('button[title="Translate"]').boundingBox();
       const edit = await userActions.locator('button[title="Edit"]').boundingBox();
-      expect(copy!.x).toBeLessThan(translate!.x);
-      expect(translate!.x).toBeLessThan(edit!.x);
+      const branch = await userActions.locator('button[title="Branch from here"]').boundingBox();
+      // A user message's bar runs left to right in the pinned order, like a reply's (#10503).
+      expect(copy!.x).toBeLessThan(edit!.x);
+      expect(edit!.x).toBeLessThan(branch!.x);
       await testInfo.attach(`${mode}-user-actions-${testInfo.project.name}.png`, {
         body: await userRow.screenshot(),
         contentType: "image/png",
@@ -8967,6 +8975,8 @@ test("external Agent imports require the Danger Zone gate and explicit capabilit
 
     await page.goto("/");
     await clickTopbarPanel(page, "agents");
+    // Import is a card in the Import / Export choice since #10442; the locked card says why.
+    await page.getByRole("button", { name: "Import / Export Agents", exact: true }).click();
     const disabledHelp = 'Enable "Allow custom Agent imports" in Advanced Settings → Danger Zone first.';
     const lockedImportButton = page.getByTitle(disabledHelp).first();
     await expect(lockedImportButton).toHaveAttribute("aria-disabled", "true");
@@ -8998,20 +9008,15 @@ test("external Agent imports require the Danger Zone gate and explicit capabilit
     expect(enabledPolicy.ok()).toBeTruthy();
     await page.reload();
     await clickTopbarPanel(page, "agents");
-    const importAgents = page.getByTitle("Import agents");
-    await expect(importAgents).toHaveCount(1);
-    // The phone toolbar leaves aria-disabled out once the button works, the desktop one says "false".
-    await expect(importAgents).not.toHaveAttribute("aria-disabled", "true");
     await expect(page.getByTitle("Import agent folder")).toHaveCount(0);
-    await importAgents.click();
-    const importSourceDialog = page.getByRole("dialog", { name: "Import agents" });
-    await expect(importSourceDialog.getByRole("button", { name: "Choose Files" })).toBeVisible();
-    await expect(importSourceDialog.getByRole("button", { name: "Choose Folder" })).toBeVisible();
-    await importSourceDialog.getByRole("button", { name: "Cancel" }).click();
+    // The Import card works once the policy allows it, and its dialog takes files, a folder or a ruleset (#10442).
+    const importDialog = await openLibraryImport(page, "Import / Export Agents", "Import agents");
+    await expect(importDialog.getByRole("button", { name: /^Drop an agent package/u })).toBeVisible();
+    await expect(importDialog.getByRole("button", { name: "Choose Folder" })).toBeVisible();
 
-    const packageInput = page
-      .getByRole("region", { name: "Agents" })
-      .locator('input[type="file"][accept*="application/json"][accept*="application/zip"]');
+    const packageInput = importDialog.locator(
+      'input[type="file"][accept*="application/json"][accept*="application/zip"]',
+    );
     await packageInput.setInputFiles({
       name: "permission-review-agent.json",
       mimeType: "application/json",
@@ -10597,7 +10602,7 @@ test("preset import and save-export feedback follow the active accent", async ({
   }
 });
 
-test("prompt preset transfers discard deprecated generation parameters", async ({ request }, testInfo) => {
+test("prompt preset transfers keep generation parameters without token limits", async ({ request }, testInfo) => {
   test.skip(!testInfo.project.name.includes("desktop"), "Prompt preset transfer contracts are covered once.");
 
   const suffix = Date.now().toString(36);
@@ -10645,7 +10650,13 @@ test("prompt preset transfers discard deprecated generation parameters", async (
       };
     };
     expect(envelope.type).toBe("marinara_preset");
-    expect(envelope.data.preset.parameters).toBeUndefined();
+    // Exports carry the preset's Parameters tab; output length stays on the connection (#10510).
+    expect(envelope.data.preset.parameters).toMatchObject({
+      temperature: 0.37,
+      reasoningEffort: "maximum",
+      verbosity: "high",
+    });
+    expect(envelope.data.preset.parameters).not.toHaveProperty("maxTokens");
     expect(envelope.data.preset.conversationPrompt).toBe("Conversation prompt survives transfer.");
     expect(envelope.data.sections).toContainEqual(
       expect.objectContaining({ content: "Supported section content survives transfer." }),
@@ -10659,7 +10670,7 @@ test("prompt preset transfers discard deprecated generation parameters", async (
     const manifest = JSON.parse(manifestEntry!.getData().toString("utf8")) as {
       config: { data: { preset: Record<string, unknown> } };
     };
-    expect(manifest.config.data.preset.parameters).toBeUndefined();
+    expect(manifest.config.data.preset.parameters).toEqual(envelope.data.preset.parameters);
 
     const nativeImportResponse = await request.post("/api/import/marinara", {
       data: {
@@ -10690,9 +10701,8 @@ test("prompt preset transfers discard deprecated generation parameters", async (
     const nativeParameters = JSON.parse(nativeStored.parameters) as Record<string, unknown>;
     expect(nativeStored.conversationPrompt).toBe("Conversation prompt survives transfer.");
     expect(nativeStored.wrapFormat).toBe("markdown");
-    expect(nativeParameters).not.toHaveProperty("temperature");
+    expect(nativeParameters).toMatchObject({ temperature: 0.13, reasoningEffort: "low" });
     expect(nativeParameters).not.toHaveProperty("maxTokens");
-    expect(nativeParameters).not.toHaveProperty("reasoningEffort");
     const nativeSectionsResponse = await request.get(`/api/prompts/${nativeImport.id}/sections`);
     expect(await nativeSectionsResponse.json()).toContainEqual(
       expect.objectContaining({ content: "Supported section content survives transfer." }),
@@ -20496,7 +20506,7 @@ test("a phone turned sideways keeps the app out from under its camera", async ({
       .getByRole("group", { name: "Presets", exact: true })
       .getByRole("button", { name: "Regexes", exact: true })
       .click();
-    await page.getByRole("button", { name: "Select regex scripts", exact: true }).click();
+    await chooseMoreAction(panelSheet, "Select regex scripts");
     await page.getByRole("checkbox", { name: `Select ${regexName}`, exact: true }).check();
     const actionBar = page.locator(".mari-selection-action-bar");
     await expect(actionBar).toBeVisible();
@@ -23094,7 +23104,8 @@ test("mobile chat composer follows the visual viewport above the software keyboa
         .poll(() =>
           topbar.evaluate((element) => {
             const color = getComputedStyle(element).backgroundColor;
-            const safeArea = document.querySelector('[data-component="CenterContent"] > div')!;
+            // The iOS safe-area spacer drawn just above the bar (since #10458 it sits inside the bar's wrapper).
+            const safeArea = element.previousElementSibling!;
             return {
               html: getComputedStyle(document.documentElement).backgroundColor === color,
               body: getComputedStyle(document.body).backgroundColor === color,
@@ -25347,6 +25358,10 @@ test("Background library organization works with desktop drag and touch drag", a
     await expect(page.getByRole("dialog", { name: "Sort backgrounds", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: /Tags \(/ }).click();
     await page.getByRole("button", { name: "smoke-folder", exact: true }).click();
+    // The tag picker stays open for more tags (#10424); Escape closes it and leaves the library open.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: /^Tags/u })).toHaveCount(0);
+    await expect(backgroundLibrary).toBeVisible();
 
     const backgroundRow = page.locator(`[data-background-id="${backgroundId}"]:not([aria-hidden="true"])`);
     await expect(backgroundRow).toBeVisible();
